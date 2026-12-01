@@ -12,6 +12,7 @@ import dataaccess.AuthDAO;
 import dataaccess.UserDAO;
 import service.*;
 import handler.ClearHandler;
+import websocket.WebSocketHandler;
 
 public class Server {
     private final Javalin javalin;
@@ -24,6 +25,7 @@ public class Server {
     private final UserHandler userHandler;
     private final GameService gameService;
     private final GameHandler gameHandler;
+    private final WebSocketHandler webSocketHandler;
 
     public Server() {
         try {
@@ -44,7 +46,14 @@ public class Server {
         gameService = new GameService(gameDAO, authDAO);
         gameHandler = new GameHandler(gameService);
 
+        webSocketHandler = new WebSocketHandler();
+
         javalin = Javalin.create(config -> config.staticFiles.add("web"));
+        javalin.ws("/ws", ws -> {
+            ws.onConnect(context -> webSocketHandler.onConnect(context));
+            ws.onMessage(context -> webSocketHandler.onMessage(context));
+            ws.onClose(context -> webSocketHandler.onClose(context));
+        });
 //        Clear application
         javalin.delete("/db", context -> clearHandler.handle(context));
 //        Register
