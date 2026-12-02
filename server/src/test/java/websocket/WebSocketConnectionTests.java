@@ -67,7 +67,7 @@ public class WebSocketConnectionTests {
                             listener)
                     .get(5, TimeUnit.SECONDS);
 
-            socket.sendText("test message", true)
+            socket.sendText("{}", true)
                     .get(5, TimeUnit.SECONDS);
 
             String json = response.get(5, TimeUnit.SECONDS);
@@ -76,7 +76,7 @@ public class WebSocketConnectionTests {
             assertEquals(ServerMessage.ServerMessageType.ERROR,
                     error.getServerMessageType());
 
-            assertEquals("Error: Game commands are not implemented yet.",
+            assertEquals("Error: Invalid command.",
                     error.getErrorMessage());
 
             socket.sendClose(WebSocket.NORMAL_CLOSURE, "Test finished")

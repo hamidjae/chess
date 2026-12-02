@@ -46,7 +46,7 @@ public class Server {
         gameService = new GameService(gameDAO, authDAO);
         gameHandler = new GameHandler(gameService);
 
-        webSocketHandler = new WebSocketHandler();
+        webSocketHandler = new WebSocketHandler(authDAO, gameDAO);
 
         javalin = Javalin.create(config -> config.staticFiles.add("web"));
         javalin.ws("/ws", ws -> {
