@@ -16,6 +16,12 @@ import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
+import chess.ChessGame;
+import chess.ChessMove;
+import chess.ChessPiece;
+import chess.ChessPosition;
+import chess.InvalidMoveException;
+import websocket.commands.MakeMoveCommand;
 
 public class WebSocketHandler {
     private final ConnectionManager connections = new ConnectionManager();
@@ -45,6 +51,14 @@ public class WebSocketHandler {
 
             switch (command.getCommandType()) {
                 case CONNECT -> connect(context, command);
+
+                case MAKE_MOVE -> {
+                    MakeMoveCommand moveCommand = gson.fromJson(
+                            context.message(), MakeMoveCommand.class);
+
+                    makeMove(context, moveCommand);
+                }
+
                 default -> sendError(
                         context, "This command is not implemented yet.");
             }
@@ -103,6 +117,150 @@ public class WebSocketHandler {
 
         broadcast(gameID, new NotificationMessage(message),
                 context.sessionId());
+    }
+
+    private void makeMove(WsMessageContext context, MakeMoveCommand command)
+            throws DataAccessException {
+
+        String authToken = command.getAuthToken();
+
+        if (authToken == null || authToken.isBlank()) {
+            sendError(context, "You must log in before making a move.");
+            return;
+        }
+
+        AuthData auth = authDAO.getAuth(authToken);
+
+        if (auth == null) {
+            sendError(context, "Session is no longer valid.");
+            return;
+        }
+
+        Integer gameID = command.getGameID();
+
+        if (gameID == null) {
+            sendError(context, "Please provide a game.");
+            return;
+        }
+
+        if (!gameID.equals(connections.getGameID(context))) {
+            sendError(context, "Connect to this game before making a move.");
+            return;
+        }
+
+        GameData storedGame = gameDAO.getGame(gameID);
+
+        if (storedGame == null) {
+            sendError(context, "That game does not exist.");
+            return;
+        }
+
+        ChessGame.TeamColor playerColor =
+                getPlayerColor(auth.username(), storedGame);
+
+        if (playerColor == null) {
+            sendError(context, "Observers cannot make moves.");
+            return;
+        }
+
+        ChessGame game = gson.fromJson(
+                gson.toJson(storedGame.game()), ChessGame.class);
+
+        ChessGame.TeamColor currentTurn = game.getTeamTurn();
+
+        if (game.isInCheckmate(currentTurn)
+                || game.isInStalemate(currentTurn)) {
+            sendError(context, "This game is over.");
+            return;
+        }
+
+        if (playerColor != currentTurn) {
+            sendError(context, "It is not your turn.");
+            return;
+        }
+
+        ChessMove move = command.getMove();
+
+        if (move == null
+                || !isValidPosition(move.getStartPosition())
+                || !isValidPosition(move.getEndPosition())) {
+            sendError(context, "Please provide valid starting and ending squares.");
+            return;
+        }
+
+        ChessPiece piece = game.getBoard().getPiece(move.getStartPosition());
+
+        if (piece == null) {
+            sendError(context, "There is no piece on that square.");
+            return;
+        }
+
+        if (piece.getTeamColor() != playerColor) {
+            sendError(context, "You can only move your own pieces.");
+            return;
+        }
+
+        try {
+            game.makeMove(move);
+        } catch (InvalidMoveException exception) {
+            sendError(context, "That move is not legal.");
+            return;
+        }
+
+        GameData updatedGame = new GameData(
+                storedGame.gameID(),
+                storedGame.whiteUsername(),
+                storedGame.blackUsername(),
+                storedGame.gameName(),
+                game);
+
+        gameDAO.updateGame(updatedGame);
+
+        broadcast(gameID, new LoadGameMessage(game), null);
+
+        String description = auth.username()
+                + " moved from " + squareName(move.getStartPosition())
+                + " to " + squareName(move.getEndPosition());
+
+        if (move.getPromotionPiece() != null) {
+            description += " and promoted to " + move.getPromotionPiece();
+        }
+
+        broadcast(
+                gameID,
+                new NotificationMessage(description + "."),
+                context.sessionId());
+    }
+
+    private ChessGame.TeamColor getPlayerColor(
+            String username, GameData game) {
+
+        if (username.equals(game.whiteUsername())) {
+            return ChessGame.TeamColor.WHITE;
+        }
+
+        if (username.equals(game.blackUsername())) {
+            return ChessGame.TeamColor.BLACK;
+        }
+
+        return null;
+    }
+
+    private boolean isValidPosition(ChessPosition position) {
+        if (position == null) {
+            return false;
+        }
+
+        return position.getRow() >= 1
+                && position.getRow() <= 8
+                && position.getColumn() >= 1
+                && position.getColumn() <= 8;
+    }
+
+    private String squareName(ChessPosition position) {
+        char column = (char) ('a' + position.getColumn() - 1);
+
+        return "" + column + position.getRow();
     }
 
     private String createJoinMessage(String username, GameData game) {

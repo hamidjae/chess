@@ -43,4 +43,8 @@ public class ConnectionManager {
 
         return result;
     }
+
+    public Integer getGameID(WsContext context) {
+        return gameIDs.get(context.sessionId());
+    }
 }
