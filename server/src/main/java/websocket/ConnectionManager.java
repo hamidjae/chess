@@ -28,6 +28,10 @@ public class ConnectionManager {
         gameIDs.put(context.sessionId(), gameID);
     }
 
+    public void leaveGame(WsContext context) {
+        gameIDs.remove(context.sessionId());
+    }
+
     public List<WsContext> getConnections(int gameID) {
         List<WsContext> result = new ArrayList<>();
 

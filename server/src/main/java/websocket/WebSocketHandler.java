@@ -59,6 +59,8 @@ public class WebSocketHandler {
                     makeMove(context, moveCommand);
                 }
 
+                case LEAVE -> leave(context, command);
+
                 default -> sendError(
                         context, "This command is not implemented yet.");
             }
@@ -231,6 +233,77 @@ public class WebSocketHandler {
                 new NotificationMessage(description + "."),
                 context.sessionId());
         announceGameStatus(updatedGame);
+    }
+
+    private void leave(WsMessageContext context, UserGameCommand command)
+            throws DataAccessException {
+
+        String authToken = command.getAuthToken();
+
+        if (authToken == null || authToken.isBlank()) {
+            sendError(context, "You must log in before leaving a game.");
+            return;
+        }
+
+        AuthData auth = authDAO.getAuth(authToken);
+
+        if (auth == null) {
+            sendError(context, "Session is no longer valid.");
+            return;
+        }
+
+        Integer gameID = command.getGameID();
+
+        if (gameID == null) {
+            sendError(context, "Please provide a game.");
+            return;
+        }
+
+        if (!gameID.equals(connections.getGameID(context))) {
+            sendError(context, "You are not connected to this game.");
+            return;
+        }
+
+        GameData game = gameDAO.getGame(gameID);
+
+        if (game == null) {
+            sendError(context, "That game does not exist.");
+            return;
+        }
+
+        String username = auth.username();
+        String whiteUsername = game.whiteUsername();
+        String blackUsername = game.blackUsername();
+
+        boolean isPlayer = false;
+
+        if (username.equals(whiteUsername)) {
+            whiteUsername = null;
+            isPlayer = true;
+        }
+
+        if (username.equals(blackUsername)) {
+            blackUsername = null;
+            isPlayer = true;
+        }
+
+        if (isPlayer) {
+            GameData updatedGame = new GameData(
+                    game.gameID(),
+                    whiteUsername,
+                    blackUsername,
+                    game.gameName(),
+                    game.game());
+
+            gameDAO.updateGame(updatedGame);
+        }
+
+        connections.leaveGame(context);
+
+        broadcast(
+                gameID,
+                new NotificationMessage(username + " left the game."),
+                context.sessionId());
     }
 
     private ChessGame.TeamColor getPlayerColor(
