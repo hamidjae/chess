@@ -14,6 +14,15 @@ public class ChessGame {
     private TeamColor team;
     private ChessBoard board;
     private ChessMove lastMove;
+    private boolean gameOver;
+
+    public boolean isGameOver() {
+        return gameOver;
+    }
+
+    public void endGame() {
+        gameOver = true;
+    }
 
     public ChessGame() {
         this.team = TeamColor.WHITE;
@@ -151,6 +160,10 @@ public class ChessGame {
      * @throws InvalidMoveException if move is invalid
      */
     public void makeMove(ChessMove move) throws InvalidMoveException {
+        if (gameOver) {
+            throw new InvalidMoveException("This game is over.");
+        }
+
         ChessPiece occupying = board.getPiece(move.getStartPosition());
         if (occupying == null || occupying.getTeamColor() != getTeamTurn()){
             throw new InvalidMoveException("No piece found, or the wrong team's turn");
@@ -308,11 +321,13 @@ public class ChessGame {
             return false;
         }
         ChessGame chessGame = (ChessGame) o;
-        return team == chessGame.team && Objects.equals(getBoard(), chessGame.getBoard());
+        return gameOver == chessGame.gameOver
+                && team == chessGame.team
+                && Objects.equals(getBoard(), chessGame.getBoard());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(team, getBoard());
+        return Objects.hash(team, getBoard(), gameOver);
     }
 }

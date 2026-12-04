@@ -60,6 +60,7 @@ public class WebSocketHandler {
                 }
 
                 case LEAVE -> leave(context, command);
+                case RESIGN -> resign(context, command);
 
                 default -> sendError(
                         context, "This command is not implemented yet.");
@@ -170,7 +171,8 @@ public class WebSocketHandler {
 
         ChessGame.TeamColor currentTurn = game.getTeamTurn();
 
-        if (game.isInCheckmate(currentTurn)
+        if (game.isGameOver()
+                || game.isInCheckmate(currentTurn)
                 || game.isInStalemate(currentTurn)) {
             sendError(context, "This game is over.");
             return;
@@ -233,6 +235,82 @@ public class WebSocketHandler {
                 new NotificationMessage(description + "."),
                 context.sessionId());
         announceGameStatus(updatedGame);
+    }
+
+    private void resign(WsMessageContext context, UserGameCommand command)
+            throws DataAccessException {
+
+        String authToken = command.getAuthToken();
+
+        if (authToken == null || authToken.isBlank()) {
+            sendError(context, "You must log in before resigning.");
+            return;
+        }
+
+        AuthData auth = authDAO.getAuth(authToken);
+
+        if (auth == null) {
+            sendError(context, "Session is no longer valid.");
+            return;
+        }
+
+        Integer gameID = command.getGameID();
+
+        if (gameID == null) {
+            sendError(context, "Please provide a game.");
+            return;
+        }
+
+        if (!gameID.equals(connections.getGameID(context))) {
+            sendError(context, "You are not connected to this game.");
+            return;
+        }
+
+        GameData storedGame = gameDAO.getGame(gameID);
+
+        if (storedGame == null) {
+            sendError(context, "That game does not exist.");
+            return;
+        }
+
+        ChessGame.TeamColor playerColor =
+                getPlayerColor(auth.username(), storedGame);
+
+        if (playerColor == null) {
+            sendError(context, "Observers cannot resign.");
+            return;
+        }
+
+        ChessGame game = gson.fromJson(
+                gson.toJson(storedGame.game()), ChessGame.class);
+
+        ChessGame.TeamColor currentTurn = game.getTeamTurn();
+
+        if (game.isGameOver()
+                || game.isInCheckmate(currentTurn)
+                || game.isInStalemate(currentTurn)) {
+            sendError(context, "This game is already over.");
+            return;
+        }
+
+        game.endGame();
+
+        GameData updatedGame = new GameData(
+                storedGame.gameID(),
+                storedGame.whiteUsername(),
+                storedGame.blackUsername(),
+                storedGame.gameName(),
+                game);
+
+        gameDAO.updateGame(updatedGame);
+
+        String message = auth.username()
+                + " (" + playerColor + ") resigned. Game over.";
+
+        broadcast(
+                gameID,
+                new NotificationMessage(message),
+                null);
     }
 
     private void leave(WsMessageContext context, UserGameCommand command)
