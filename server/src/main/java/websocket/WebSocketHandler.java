@@ -230,6 +230,7 @@ public class WebSocketHandler {
                 gameID,
                 new NotificationMessage(description + "."),
                 context.sessionId());
+        announceGameStatus(updatedGame);
     }
 
     private ChessGame.TeamColor getPlayerColor(
@@ -298,5 +299,46 @@ public class WebSocketHandler {
                 send(connection, message);
             }
         }
+    }
+
+    private void announceGameStatus(GameData updatedGame) {
+        ChessGame game = updatedGame.game();
+        ChessGame.TeamColor nextTurn = game.getTeamTurn();
+        String playerName;
+        String color;
+
+        if (nextTurn == ChessGame.TeamColor.WHITE) {
+            playerName = updatedGame.whiteUsername();
+            color = "WHITE";
+        }
+        else {
+            playerName = updatedGame.blackUsername();
+            color = "BLACK";
+        }
+
+        String playerDescription = color;
+
+        if (playerName != null) {
+            playerDescription = playerName + " (" + color + ")";
+        }
+
+        String message;
+
+        if (game.isInCheckmate(nextTurn)) {
+            message = playerDescription + " is in checkmate. Game over.";
+        }
+        else if (game.isInStalemate(nextTurn)) {
+            message = "Stalemate. The game ends in a draw.";
+        }
+        else if (game.isInCheck(nextTurn)) {
+            message = playerDescription + " is in check.";
+        }
+        else {
+            return;
+        }
+
+        broadcast(updatedGame.gameID(),
+                new NotificationMessage(message),
+                null);
     }
 }
