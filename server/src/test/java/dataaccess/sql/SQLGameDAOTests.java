@@ -4,6 +4,7 @@ import chess.*;
 import dataaccess.DataAccessException;
 import dataaccess.GameDAO;
 import model.GameData;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -260,6 +261,32 @@ public class SQLGameDAOTests {
         assertNotNull(storedGame);
         assertEquals("After Clear", storedGame.gameName());
         assertEquals(1, gameDAO.listGames().size());
+    }
+
+    @Test
+    public void gameOverStatePersists() throws DataAccessException {
+        int gameID = gameDAO.createGame("Resignation Test");
+        GameData original = gameDAO.getGame(gameID);
+
+        Assertions.assertFalse(original.game().isGameOver());
+
+        original.game().endGame();
+        gameDAO.updateGame(original);
+
+        GameDAO anotherDAO = new SQLGameDAO();
+        GameData saved = anotherDAO.getGame(gameID);
+
+        Assertions.assertNotNull(saved);
+        Assertions.assertTrue(saved.game().isGameOver());
+
+        ChessMove move = new ChessMove(
+                new ChessPosition(2, 5),
+                new ChessPosition(4, 5),
+                null);
+
+        Assertions.assertThrows(
+                InvalidMoveException.class,
+                () -> saved.game().makeMove(move));
     }
 
 }
