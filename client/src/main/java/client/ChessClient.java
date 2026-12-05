@@ -52,6 +52,66 @@ public class ChessClient {
         System.out.flush();
     }
 
+    private void receiveGameMessage(int sourceConnection,
+            ServerMessage message,
+            CompletableFuture<Void> ready) {
+
+        synchronized (gameLock) {
+            if (sourceConnection != connectionNumber) {
+                return;
+            }
+
+            boolean initialResponse = !ready.isDone();
+
+            if (message instanceof LoadGameMessage loadGame) {
+                ChessGame receivedGame = loadGame.getGame();
+
+                if (receivedGame == null || receivedGame.getBoard() == null) {
+                    System.out.println("\nThe server sent an unreadable board.");
+                    ready.completeExceptionally(
+                            new IOException("Invalid board."));
+                    return;
+                }
+
+                currentGame = receivedGame;
+
+                System.out.println();
+                BoardRenderer.drawBoard(
+                        currentGame.getBoard(),
+                        playerColor == ChessGame.TeamColor.BLACK);
+
+                if (initialResponse) {
+                    if (playerColor == null) {
+                        System.out.println("You are observing this game.");
+                    }
+                    else {
+                        System.out.println(
+                                "You are playing as " + playerColor + ".");
+                    }
+
+                    System.out.println("Type help for gameplay commands.");
+                }
+
+                ready.complete(null);
+            }
+            else if (message instanceof ErrorMessage error) {
+                System.out.println("\n" + error.getErrorMessage());
+
+                if (initialResponse) {
+                    ready.completeExceptionally(
+                            new IOException("The server rejected the connection."));
+                }
+            }
+            else if (message instanceof NotificationMessage notification) {
+                System.out.println("\n" + notification.getMessage());
+            }
+
+            if (!initialResponse) {
+                printPrompt();
+            }
+        }
+    }
+
     private void enterGame(int gameID, ChessGame.TeamColor color)
             throws IOException, InterruptedException {
 
