@@ -570,6 +570,10 @@ public class ChessClient {
                 leaveGame();
             }
 
+            case "resign" -> {
+                requireArguments(arguments, 0, "resign");
+                resign();
+            }
 
             default -> System.out.println(
                     "Unknown gameplay command. Type help for available commands.");
@@ -602,6 +606,61 @@ public class ChessClient {
         closeGameConnection();
 
         System.out.println("Returned to the game menu.");
+    }
+
+    private void resign() throws IOException, InterruptedException {
+        Integer gameID;
+        WebSocketCommunicator communicator;
+        int originalConnection;
+
+        synchronized (gameLock) {
+            gameID = activeGameID;
+            communicator = gameSocket;
+            originalConnection = connectionNumber;
+
+            if (gameID == null || communicator == null || currentGame == null) {
+                throw new IllegalArgumentException(
+                        "Join a game before resigning.");
+            }
+
+            if (playerColor == null) {
+                throw new IllegalArgumentException(
+                        "Observers cannot resign.");
+            }
+
+            ChessGame.TeamColor turn = currentGame.getTeamTurn();
+
+            if (currentGame.isGameOver()
+                    || currentGame.isInCheckmate(turn)
+                    || currentGame.isInStalemate(turn)) {
+                throw new IllegalArgumentException(
+                        "This game is already over.");
+            }
+        }
+
+        System.out.print("Resign this game? Type yes to confirm: ");
+        System.out.flush();
+
+        if (!scanner.hasNextLine()) {
+            System.out.println("\nResignation cancelled.");
+            return;
+        }
+
+        String answer = scanner.nextLine().trim();
+
+        if (!answer.equalsIgnoreCase("yes")) {
+            System.out.println("Resignation cancelled.");
+            return;
+        }
+
+        synchronized (gameLock) {
+            if (originalConnection != connectionNumber) {
+                throw new IllegalArgumentException(
+                        "The game connection changed. Resignation cancelled.");
+            }
+        }
+
+        communicator.resign(authToken, gameID);
     }
 
     private void handlePostlogin(String command, String arguments)
@@ -654,15 +713,12 @@ public class ChessClient {
             requireArguments(arguments, 0, "help");
             printHelp();
         }
+
         else if (command.equals("quit")) {
             requireArguments(arguments, 0, "quit");
-
-            if (activeGameID != null) {
-                leaveGame();
-            }
-
-            running = false;
+            quit();
         }
+
         else if (authToken == null) {
             handlePrelogin(command, arguments);
         }
@@ -671,6 +727,22 @@ public class ChessClient {
         }
         else {
             handlePostlogin(command, arguments);
+        }
+    }
+
+    private void quit() {
+        try {
+            if (activeGameID != null) {
+                leaveGame();
+            }
+        } catch (IOException exception) {
+            System.out.println(
+                    "Could not confirm leaving with the server. Closing the client.");
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        } finally {
+            running = false;
+            closeGameConnection();
         }
     }
 
@@ -690,9 +762,11 @@ public class ChessClient {
               Example: move e2 e4
               Promotion: QUEEN, ROOK, BISHOP, or KNIGHT
             redraw - Draw the current board
+            resign - Resign after confirmation
             leave  - Leave the game and return to the menu
             help   - Show gameplay commands
             quit   - Leave the game and exit
+            
             """);
         }
 
