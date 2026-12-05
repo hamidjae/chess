@@ -18,6 +18,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import chess.ChessMove;
+import chess.ChessPiece;
+import chess.ChessPosition;
 
 
 public class ChessClient {
@@ -38,6 +41,124 @@ public class ChessClient {
     public ChessClient(int port) {
         this.port = port;
         facade = new ServerFacade(port);
+    }
+
+    private ChessPosition parseSquare(String square) {
+        if (square.length() != 2) {
+            throw new IllegalArgumentException(
+                    "Enter a square such as e2 or a8.");
+        }
+
+        char columnLetter = Character.toLowerCase(square.charAt(0));
+        char rowDigit = square.charAt(1);
+
+        if (columnLetter < 'a' || columnLetter > 'h'
+                || rowDigit < '1' || rowDigit > '8') {
+            throw new IllegalArgumentException(
+                    "Squares must be between a1 and h8.");
+        }
+
+        int column = columnLetter - 'a' + 1;
+        int row = rowDigit - '0';
+
+        return new ChessPosition(row, column);
+    }
+
+    private ChessPiece.PieceType parsePromotion(String choice) {
+        if (choice.equalsIgnoreCase("QUEEN")) {
+            return ChessPiece.PieceType.QUEEN;
+        }
+
+        if (choice.equalsIgnoreCase("ROOK")) {
+            return ChessPiece.PieceType.ROOK;
+        }
+
+        if (choice.equalsIgnoreCase("BISHOP")) {
+            return ChessPiece.PieceType.BISHOP;
+        }
+
+        if (choice.equalsIgnoreCase("KNIGHT")) {
+            return ChessPiece.PieceType.KNIGHT;
+        }
+
+        throw new IllegalArgumentException(
+                "Promote to QUEEN, ROOK, BISHOP, or KNIGHT.");
+    }
+
+    private void makeMove(String arguments)
+            throws IOException, InterruptedException {
+
+        String[] values;
+
+        if (arguments.isBlank()) {
+            values = new String[0];
+        } else {
+            values = arguments.trim().split("\\s+");
+        }
+
+        if (values.length != 2 && values.length != 3) {
+            throw new IllegalArgumentException(
+                    "Usage: move <start> <end> [QUEEN|ROOK|BISHOP|KNIGHT]");
+        }
+
+        ChessPosition start = parseSquare(values[0]);
+        ChessPosition end = parseSquare(values[1]);
+
+        ChessPiece.PieceType promotion = null;
+
+        if (values.length == 3) {
+            promotion = parsePromotion(values[2]);
+        }
+
+        Integer gameID;
+        WebSocketCommunicator communicator;
+
+        synchronized (gameLock) {
+            gameID = activeGameID;
+            communicator = gameSocket;
+
+            if (gameID == null || communicator == null || currentGame == null) {
+                throw new IllegalArgumentException(
+                        "Join a game before making a move.");
+            }
+
+            if (playerColor == null) {
+                throw new IllegalArgumentException(
+                        "Observers cannot make moves.");
+            }
+
+            if (currentGame.isGameOver()) {
+                throw new IllegalArgumentException("This game is over.");
+            }
+
+            ChessPiece piece = currentGame.getBoard().getPiece(start);
+
+            boolean needsPromotion = false;
+
+            if (piece != null
+                    && piece.getPieceType() == ChessPiece.PieceType.PAWN) {
+
+                if (piece.getTeamColor() == ChessGame.TeamColor.WHITE) {
+                    needsPromotion = end.getRow() == 8;
+                }
+                else {
+                    needsPromotion = end.getRow() == 1;
+                }
+            }
+
+            if (needsPromotion && promotion == null) {
+                throw new IllegalArgumentException(
+                        "Choose a promotion piece. Example: move a7 a8 QUEEN");
+            }
+
+            if (!needsPromotion && promotion != null) {
+                throw new IllegalArgumentException(
+                        "Only specify a promotion when a pawn reaches its final row.");
+            }
+        }
+
+        ChessMove move = new ChessMove(start, end, promotion);
+        communicator.makeMove(authToken, gameID, move);
     }
 
     private void printPrompt() {
@@ -437,6 +558,8 @@ public class ChessClient {
             throws IOException, InterruptedException {
 
         switch (command) {
+            case "move" -> makeMove(arguments);
+
             case "redraw" -> {
                 requireArguments(arguments, 0, "redraw");
                 redrawBoard();
@@ -446,6 +569,7 @@ public class ChessClient {
                 requireArguments(arguments, 0, "leave");
                 leaveGame();
             }
+
 
             default -> System.out.println(
                     "Unknown gameplay command. Type help for available commands.");
@@ -562,6 +686,9 @@ public class ChessClient {
 
         else if (activeGameID != null) {
             System.out.println("""
+            move <start> <end> [promotion] - Move a piece
+              Example: move e2 e4
+              Promotion: QUEEN, ROOK, BISHOP, or KNIGHT
             redraw - Draw the current board
             leave  - Leave the game and return to the menu
             help   - Show gameplay commands
