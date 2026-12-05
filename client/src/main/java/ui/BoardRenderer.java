@@ -9,8 +9,11 @@ import static ui.EscapeSequences.*;
 
 public class BoardRenderer {
     public static void drawInitialBoard(boolean blackPerspective) {
-        ChessGame game = new ChessGame();
-        ChessBoard board = game.getBoard();
+        drawBoard(new ChessGame().getBoard(), blackPerspective);
+    }
+
+    public static void drawBoard(
+            ChessBoard board, boolean blackPerspective) {
 
         printBorder(blackPerspective);
 

@@ -7,6 +7,17 @@ import java.util.List;
 import java.util.Scanner;
 import client.ServerFacade;
 import java.io.IOException;
+import chess.ChessGame;
+import client.ServerMessageObserver;
+import client.WebSocketCommunicator;
+import websocket.messages.ErrorMessage;
+import websocket.messages.LoadGameMessage;
+import websocket.messages.NotificationMessage;
+import websocket.messages.ServerMessage;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 
 public class ChessClient {
@@ -16,9 +27,75 @@ public class ChessClient {
 
     private final ServerFacade facade;
     private String authToken;
+    private final int port;
+    private final Object gameLock = new Object();
+    private volatile Integer activeGameID;
+    private volatile ChessGame currentGame;
+    private volatile ChessGame.TeamColor playerColor;
+    private WebSocketCommunicator gameSocket;
+    private int connectionNumber;
 
     public ChessClient(int port) {
+        this.port = port;
         facade = new ServerFacade(port);
+    }
+
+    private void enterGame(int gameID, ChessGame.TeamColor color)
+            throws IOException, InterruptedException {
+
+        CompletableFuture<Void> ready = new CompletableFuture<>();
+        int thisConnection;
+
+        synchronized (gameLock) {
+            thisConnection = ++connectionNumber;
+            activeGameID = gameID;
+            playerColor = color;
+            currentGame = null;
+        }
+
+        ServerMessageObserver observer = new ServerMessageObserver() {
+            @Override
+            public void notify(ServerMessage message) {
+                receiveGameMessage(thisConnection, message, ready);
+            }
+
+            @Override
+            public void onDisconnected() {
+                synchronized (gameLock) {
+                    if (thisConnection != connectionNumber) {
+                        return;
+                    }
+
+                    ready.completeExceptionally(
+                            new IOException("The game connection closed."));
+                    resetGameState();
+
+                    System.out.println(
+                            "\nLost connection to the game. Please join or observe again.");
+                    printPrompt();
+                }
+            }
+        };
+
+        try {
+            gameSocket = new WebSocketCommunicator(port, observer);
+            gameSocket.connect(authToken, gameID);
+
+            ready.get(5, TimeUnit.SECONDS);
+        }
+        catch (ExecutionException exception) {
+            closeGameConnection();
+            throw new IOException(
+                    "Could not enter the game.", exception.getCause());
+        }
+        catch (TimeoutException exception) {
+            closeGameConnection();
+            throw new IOException("The game took too long to load.", exception);
+        }
+        catch (IOException | InterruptedException exception) {
+            closeGameConnection();
+            throw exception;
+        }
     }
 
     private void printRequestError(IOException exception) {
