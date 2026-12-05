@@ -98,6 +98,26 @@ public class ChessClient {
         }
     }
 
+    private void resetGameState() {
+        connectionNumber++;
+        activeGameID = null;
+        currentGame = null;
+        playerColor = null;
+    }
+
+    private void closeGameConnection() {
+        synchronized (gameLock) {
+            resetGameState();
+        }
+
+        WebSocketCommunicator previousSocket = gameSocket;
+        gameSocket = null;
+
+        if (previousSocket != null) {
+            previousSocket.close();
+        }
+    }
+
     private void printRequestError(IOException exception) {
         String message = exception.getMessage();
 
@@ -306,48 +326,35 @@ public class ChessClient {
 
     private void joinGame(String arguments)
             throws IOException, InterruptedException {
+
         String[] values = requireArguments(
                 arguments, 2, "join <game number> <WHITE|BLACK>");
 
         int gameID = findGameID(values[0]);
-        String color = values[1].toUpperCase();
+        ChessGame.TeamColor color;
 
-        if (!color.equals("WHITE") && !color.equals("BLACK")) {
+        if (values[1].equalsIgnoreCase("WHITE")) {
+            color = ChessGame.TeamColor.WHITE;
+        }
+        else if (values[1].equalsIgnoreCase("BLACK")) {
+            color = ChessGame.TeamColor.BLACK;
+        }
+        else {
             throw new IllegalArgumentException("Choose WHITE or BLACK.");
         }
 
-        facade.joinGame(authToken, color, gameID);
-
-        System.out.println("Joined as " + color + ".");
-        BoardRenderer.drawInitialBoard(color.equals("BLACK"));
-        System.out.println("Type help for menu commands.");
+        facade.joinGame(authToken, color.name(), gameID);
+        enterGame(gameID, color);
     }
 
     private void observeGame(String arguments)
             throws IOException, InterruptedException {
+
         String[] values = requireArguments(
                 arguments, 1, "observe <game number>");
 
         int gameID = findGameID(values[0]);
-
-        var result = facade.listGames(authToken);
-        boolean found = false;
-
-        for (var game : result.games()) {
-            if (game.gameID() == gameID) {
-                found = true;
-                break;
-            }
-        }
-
-        if (!found) {
-            throw new IllegalArgumentException(
-                    "That game is no longer available. Type list to refresh.");
-        }
-
-        System.out.println("Observing game " + values[0] + ".");
-        BoardRenderer.drawInitialBoard(false);
-        System.out.println("Type help for menu commands.");
+        enterGame(gameID, null);
     }
 
     private void handlePostlogin(String command, String arguments)
