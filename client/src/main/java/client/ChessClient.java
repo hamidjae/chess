@@ -40,6 +40,18 @@ public class ChessClient {
         facade = new ServerFacade(port);
     }
 
+    private void printPrompt() {
+        if (authToken == null) {
+            System.out.print("[LOGGED_OUT] >>> ");
+        } else if (activeGameID != null) {
+            System.out.print("[IN_GAME] >>> ");
+        } else {
+            System.out.print("[LOGGED_IN] >>> ");
+        }
+
+        System.out.flush();
+    }
+
     private void enterGame(int gameID, ChessGame.TeamColor color)
             throws IOException, InterruptedException {
 
@@ -138,7 +150,13 @@ public class ChessClient {
                  "Could not list the games.",
                  "Invalid game or player color.",
                  "That color is already taken.",
-                 "Could not join the game."
+                 "Could not join the game.",
+                 "Could not connect to the game server.",
+                 "Could not enter the game.",
+                 "The game took too long to load.",
+                 "The game connection is closed.",
+                 "Could not send the game command."
+
                     -> System.out.println(message);
             default -> System.out.println(
                     "Could not communicate with the server. Please try again.");
@@ -150,11 +168,8 @@ public class ChessClient {
         System.out.println("Type help to see your commands.");
 
         while (running) {
-            if (authToken == null) {
-                System.out.print("[LOGGED_OUT] >>> ");
-            }
-            else {
-                System.out.print("[LOGGED_IN] >>> ");
+            synchronized (gameLock) {
+                printPrompt();
             }
 
             if (!scanner.hasNextLine()) {
@@ -193,6 +208,7 @@ public class ChessClient {
             }
         }
 
+        closeGameConnection();
         System.out.println("Goodbye!");
     }
 
@@ -357,6 +373,53 @@ public class ChessClient {
         enterGame(gameID, null);
     }
 
+    private void handleGameplay(String command, String arguments)
+            throws IOException, InterruptedException {
+
+        switch (command) {
+            case "redraw" -> {
+                requireArguments(arguments, 0, "redraw");
+                redrawBoard();
+            }
+
+            case "leave" -> {
+                requireArguments(arguments, 0, "leave");
+                leaveGame();
+            }
+
+            default -> System.out.println(
+                    "Unknown gameplay command. Type help for available commands.");
+        }
+    }
+
+    private void redrawBoard() {
+        synchronized (gameLock) {
+            if (currentGame == null) {
+                System.out.println("No game board is available.");
+                return;
+            }
+
+            BoardRenderer.drawBoard(
+                    currentGame.getBoard(),
+                    playerColor == ChessGame.TeamColor.BLACK);
+        }
+    }
+
+    private void leaveGame() throws IOException, InterruptedException {
+        Integer gameID = activeGameID;
+        WebSocketCommunicator communicator = gameSocket;
+
+        if (gameID == null || communicator == null) {
+            System.out.println("You are not connected to a game.");
+            return;
+        }
+
+        communicator.leave(authToken, gameID);
+        closeGameConnection();
+
+        System.out.println("Returned to the game menu.");
+    }
+
     private void handlePostlogin(String command, String arguments)
             throws IOException, InterruptedException {
         switch (command) {
@@ -394,6 +457,7 @@ public class ChessClient {
 
     private void handleCommand(String input)
             throws IOException, InterruptedException {
+
         String[] parts = input.split("\\s+", 2);
         String command = parts[0].toLowerCase();
         String arguments = "";
@@ -408,10 +472,18 @@ public class ChessClient {
         }
         else if (command.equals("quit")) {
             requireArguments(arguments, 0, "quit");
+
+            if (activeGameID != null) {
+                leaveGame();
+            }
+
             running = false;
         }
         else if (authToken == null) {
             handlePrelogin(command, arguments);
+        }
+        else if (activeGameID != null) {
+            handleGameplay(command, arguments);
         }
         else {
             handlePostlogin(command, arguments);
@@ -426,6 +498,15 @@ public class ChessClient {
                 help                                   - Show commands
                 quit                                   - Exit
                 """);
+        }
+
+        else if (activeGameID != null) {
+            System.out.println("""
+            redraw - Draw the current board
+            leave  - Leave the game and return to the menu
+            help   - Show gameplay commands
+            quit   - Leave the game and exit
+            """);
         }
 
         else {
