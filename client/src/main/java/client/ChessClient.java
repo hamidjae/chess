@@ -8,308 +8,31 @@ import java.util.Scanner;
 import client.ServerFacade;
 import java.io.IOException;
 import chess.ChessGame;
-import client.ServerMessageObserver;
-import client.WebSocketCommunicator;
-import websocket.messages.ErrorMessage;
-import websocket.messages.LoadGameMessage;
-import websocket.messages.NotificationMessage;
-import websocket.messages.ServerMessage;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import chess.ChessMove;
-import chess.ChessPiece;
-import chess.ChessPosition;
-import java.util.HashSet;
-import java.util.Set;
+import static ui.CommandInput.requireArguments;
 
 public class ChessClient {
     private final List<Integer> gameIDs = new ArrayList<>();
     private final Scanner scanner = new Scanner(System.in);
     private boolean running = true;
-
     private final ServerFacade facade;
     private String authToken;
-    private final int port;
-    private final Object gameLock = new Object();
-    private volatile Integer activeGameID;
-    private volatile ChessGame currentGame;
-    private volatile ChessGame.TeamColor playerColor;
-    private WebSocketCommunicator gameSocket;
-    private int connectionNumber;
+    private final GameplayClient gameplay;
 
     public ChessClient(int port) {
-        this.port = port;
         facade = new ServerFacade(port);
-    }
-
-    private ChessPosition parseSquare(String square) {
-        if (square.length() != 2) {
-            throw new IllegalArgumentException(
-                    "Enter a square such as e2 or a8.");
-        }
-
-        char columnLetter = Character.toLowerCase(square.charAt(0));
-        char rowDigit = square.charAt(1);
-
-        if (columnLetter < 'a' || columnLetter > 'h'
-                || rowDigit < '1' || rowDigit > '8') {
-            throw new IllegalArgumentException(
-                    "Squares must be between a1 and h8.");
-        }
-
-        int column = columnLetter - 'a' + 1;
-        int row = rowDigit - '0';
-
-        return new ChessPosition(row, column);
-    }
-
-    private ChessPiece.PieceType parsePromotion(String choice) {
-        if (choice.equalsIgnoreCase("QUEEN")) {
-            return ChessPiece.PieceType.QUEEN;
-        }
-
-        if (choice.equalsIgnoreCase("ROOK")) {
-            return ChessPiece.PieceType.ROOK;
-        }
-
-        if (choice.equalsIgnoreCase("BISHOP")) {
-            return ChessPiece.PieceType.BISHOP;
-        }
-
-        if (choice.equalsIgnoreCase("KNIGHT")) {
-            return ChessPiece.PieceType.KNIGHT;
-        }
-
-        throw new IllegalArgumentException(
-                "Promote to QUEEN, ROOK, BISHOP, or KNIGHT.");
-    }
-
-    private void makeMove(String arguments)
-            throws IOException, InterruptedException {
-
-        String[] values;
-
-        if (arguments.isBlank()) {
-            values = new String[0];
-        } else {
-            values = arguments.trim().split("\\s+");
-        }
-
-        if (values.length != 2 && values.length != 3) {
-            throw new IllegalArgumentException(
-                    "Usage: move <start> <end> [QUEEN|ROOK|BISHOP|KNIGHT]");
-        }
-
-        ChessPosition start = parseSquare(values[0]);
-        ChessPosition end = parseSquare(values[1]);
-
-        ChessPiece.PieceType promotion = null;
-
-        if (values.length == 3) {
-            promotion = parsePromotion(values[2]);
-        }
-
-        Integer gameID;
-        WebSocketCommunicator communicator;
-
-        synchronized (gameLock) {
-            gameID = activeGameID;
-            communicator = gameSocket;
-
-            if (gameID == null || communicator == null || currentGame == null) {
-                throw new IllegalArgumentException(
-                        "Join a game before making a move.");
-            }
-
-            if (playerColor == null) {
-                throw new IllegalArgumentException(
-                        "Observers cannot make moves.");
-            }
-
-            if (currentGame.isGameOver()) {
-                throw new IllegalArgumentException("This game is over.");
-            }
-
-            ChessPiece piece = currentGame.getBoard().getPiece(start);
-
-            boolean needsPromotion = false;
-
-            if (piece != null
-                    && piece.getPieceType() == ChessPiece.PieceType.PAWN) {
-
-                if (piece.getTeamColor() == ChessGame.TeamColor.WHITE) {
-                    needsPromotion = end.getRow() == 8;
-                }
-                else {
-                    needsPromotion = end.getRow() == 1;
-                }
-            }
-
-            if (needsPromotion && promotion == null) {
-                throw new IllegalArgumentException(
-                        "Choose a promotion piece. Example: move a7 a8 QUEEN");
-            }
-
-            if (!needsPromotion && promotion != null) {
-                throw new IllegalArgumentException(
-                        "Only specify a promotion when a pawn reaches its final row.");
-            }
-        }
-
-        ChessMove move = new ChessMove(start, end, promotion);
-        communicator.makeMove(authToken, gameID, move);
+        gameplay = new GameplayClient(port, scanner, this::printPrompt);
     }
 
     private void printPrompt() {
         if (authToken == null) {
             System.out.print("[LOGGED_OUT] >>> ");
-        } else if (activeGameID != null) {
+        } else if (gameplay.isActive()) {
             System.out.print("[IN_GAME] >>> ");
         } else {
             System.out.print("[LOGGED_IN] >>> ");
         }
 
         System.out.flush();
-    }
-
-    private void receiveGameMessage(int sourceConnection,
-            ServerMessage message,
-            CompletableFuture<Void> ready) {
-
-        synchronized (gameLock) {
-            if (sourceConnection != connectionNumber) {
-                return;
-            }
-
-            boolean initialResponse = !ready.isDone();
-
-            if (message instanceof LoadGameMessage loadGame) {
-                ChessGame receivedGame = loadGame.getGame();
-
-                if (receivedGame == null || receivedGame.getBoard() == null) {
-                    System.out.println("\nThe server sent an unreadable board.");
-                    ready.completeExceptionally(
-                            new IOException("Invalid board."));
-                    return;
-                }
-
-                currentGame = receivedGame;
-
-                System.out.println();
-                BoardRenderer.drawBoard(
-                        currentGame.getBoard(),
-                        playerColor == ChessGame.TeamColor.BLACK);
-
-                if (initialResponse) {
-                    if (playerColor == null) {
-                        System.out.println("You are observing this game.");
-                    }
-                    else {
-                        System.out.println(
-                                "You are playing as " + playerColor + ".");
-                    }
-
-                    System.out.println("Type help for gameplay commands.");
-                }
-
-                ready.complete(null);
-            }
-            else if (message instanceof ErrorMessage error) {
-                System.out.println("\n" + error.getErrorMessage());
-
-                if (initialResponse) {
-                    ready.completeExceptionally(
-                            new IOException("The server rejected the connection."));
-                }
-            }
-            else if (message instanceof NotificationMessage notification) {
-                System.out.println("\n" + notification.getMessage());
-            }
-
-            if (!initialResponse) {
-                printPrompt();
-            }
-        }
-    }
-
-    private void enterGame(int gameID, ChessGame.TeamColor color)
-            throws IOException, InterruptedException {
-
-        CompletableFuture<Void> ready = new CompletableFuture<>();
-        int thisConnection;
-
-        synchronized (gameLock) {
-            thisConnection = ++connectionNumber;
-            activeGameID = gameID;
-            playerColor = color;
-            currentGame = null;
-        }
-
-        ServerMessageObserver observer = new ServerMessageObserver() {
-            @Override
-            public void notify(ServerMessage message) {
-                receiveGameMessage(thisConnection, message, ready);
-            }
-
-            @Override
-            public void onDisconnected() {
-                synchronized (gameLock) {
-                    if (thisConnection != connectionNumber) {
-                        return;
-                    }
-
-                    ready.completeExceptionally(
-                            new IOException("The game connection closed."));
-                    resetGameState();
-
-                    System.out.println(
-                            "\nLost connection to the game. Please join or observe again.");
-                    printPrompt();
-                }
-            }
-        };
-
-        try {
-            gameSocket = new WebSocketCommunicator(port, observer);
-            gameSocket.connect(authToken, gameID);
-
-            ready.get(5, TimeUnit.SECONDS);
-        }
-        catch (ExecutionException exception) {
-            closeGameConnection();
-            throw new IOException(
-                    "Could not enter the game.", exception.getCause());
-        }
-        catch (TimeoutException exception) {
-            closeGameConnection();
-            throw new IOException("The game took too long to load.", exception);
-        }
-        catch (IOException | InterruptedException exception) {
-            closeGameConnection();
-            throw exception;
-        }
-    }
-
-    private void resetGameState() {
-        connectionNumber++;
-        activeGameID = null;
-        currentGame = null;
-        playerColor = null;
-    }
-
-    private void closeGameConnection() {
-        synchronized (gameLock) {
-            resetGameState();
-        }
-
-        WebSocketCommunicator previousSocket = gameSocket;
-        gameSocket = null;
-
-        if (previousSocket != null) {
-            previousSocket.close();
-        }
     }
 
     private void printRequestError(IOException exception) {
@@ -350,9 +73,7 @@ public class ChessClient {
         System.out.println("Type help to see your commands.");
 
         while (running) {
-            synchronized (gameLock) {
-                printPrompt();
-            }
+            printPrompt();
 
             if (!scanner.hasNextLine()) {
                 break;
@@ -390,26 +111,8 @@ public class ChessClient {
             }
         }
 
-        closeGameConnection();
+        gameplay.closeGameConnection();
         System.out.println("Goodbye!");
-    }
-
-    private String[] requireArguments(
-            String arguments, int expectedCount, String usage) {
-        String[] values;
-
-        if (arguments.isBlank()) {
-            values = new String[0];
-        }
-        else {
-            values = arguments.split("\\s+");
-        }
-
-        if (values.length != expectedCount) {
-            throw new IllegalArgumentException("Usage: " + usage);
-        }
-
-        return values;
     }
 
     private void requireLoggedOut() {
@@ -542,7 +245,7 @@ public class ChessClient {
         }
 
         facade.joinGame(authToken, color.name(), gameID);
-        enterGame(gameID, color);
+        gameplay.enterGame(authToken, gameID, color);
     }
 
     private void observeGame(String arguments)
@@ -552,162 +255,35 @@ public class ChessClient {
                 arguments, 1, "observe <game number>");
 
         int gameID = findGameID(values[0]);
-        enterGame(gameID, null);
+        gameplay.enterGame(authToken, gameID, null);
     }
 
     private void handleGameplay(String command, String arguments)
             throws IOException, InterruptedException {
 
         switch (command) {
-            case "move" -> makeMove(arguments);
+            case "move" -> gameplay.makeMove(arguments);
 
             case "redraw" -> {
                 requireArguments(arguments, 0, "redraw");
-                redrawBoard();
+                gameplay.redrawBoard();
             }
 
-            case "highlight" -> highlightMoves(arguments);
+            case "highlight" -> gameplay.highlightMoves(arguments);
 
             case "leave" -> {
                 requireArguments(arguments, 0, "leave");
-                leaveGame();
+                gameplay.leaveGame();
             }
 
             case "resign" -> {
                 requireArguments(arguments, 0, "resign");
-                resign();
+                gameplay.resign();
             }
 
             default -> System.out.println(
                     "Unknown gameplay command. Type help for available commands.");
         }
-    }
-
-    private void highlightMoves(String arguments) {
-        String[] values = requireArguments(
-                arguments, 1, "highlight <square>");
-
-        ChessPosition selected = parseSquare(values[0]);
-
-        synchronized (gameLock) {
-            if (currentGame == null) {
-                throw new IllegalArgumentException(
-                        "Join or observe a game before highlighting moves.");
-            }
-
-            ChessPiece piece = currentGame.getBoard().getPiece(selected);
-
-            if (piece == null) {
-                throw new IllegalArgumentException(
-                        "There is no piece on that square.");
-            }
-
-            var moves = currentGame.validMoves(selected);
-            Set<ChessPosition> destinations = new HashSet<>();
-
-            if (moves != null) {
-                for (ChessMove move : moves) {
-                    destinations.add(move.getEndPosition());
-                }
-            }
-
-            BoardRenderer.drawBoard(
-                    currentGame.getBoard(),
-                    playerColor == ChessGame.TeamColor.BLACK,
-                    selected,
-                    destinations);
-
-            if (destinations.isEmpty()) {
-                System.out.println("That piece has no legal moves.");
-            }
-            else {
-                System.out.println(
-                        "Yellow: selected piece. Green: legal destinations.");
-            }
-        }
-    }
-
-    private void redrawBoard() {
-        synchronized (gameLock) {
-            if (currentGame == null) {
-                System.out.println("No game board is available.");
-                return;
-            }
-
-            BoardRenderer.drawBoard(
-                    currentGame.getBoard(),
-                    playerColor == ChessGame.TeamColor.BLACK);
-        }
-    }
-
-    private void leaveGame() throws IOException, InterruptedException {
-        Integer gameID = activeGameID;
-        WebSocketCommunicator communicator = gameSocket;
-
-        if (gameID == null || communicator == null) {
-            System.out.println("You are not connected to a game.");
-            return;
-        }
-
-        communicator.leave(authToken, gameID);
-        closeGameConnection();
-
-        System.out.println("Returned to the game menu.");
-    }
-
-    private void resign() throws IOException, InterruptedException {
-        Integer gameID;
-        WebSocketCommunicator communicator;
-        int originalConnection;
-
-        synchronized (gameLock) {
-            gameID = activeGameID;
-            communicator = gameSocket;
-            originalConnection = connectionNumber;
-
-            if (gameID == null || communicator == null || currentGame == null) {
-                throw new IllegalArgumentException(
-                        "Join a game before resigning.");
-            }
-
-            if (playerColor == null) {
-                throw new IllegalArgumentException(
-                        "Observers cannot resign.");
-            }
-
-            ChessGame.TeamColor turn = currentGame.getTeamTurn();
-
-            if (currentGame.isGameOver()
-                    || currentGame.isInCheckmate(turn)
-                    || currentGame.isInStalemate(turn)) {
-                throw new IllegalArgumentException(
-                        "This game is already over.");
-            }
-        }
-
-        System.out.print("Resign this game? Type yes to confirm: ");
-        System.out.flush();
-
-        if (!scanner.hasNextLine()) {
-            System.out.println("\nResignation cancelled.");
-            return;
-        }
-
-        String answer = scanner.nextLine().trim();
-
-        if (!answer.equalsIgnoreCase("yes")) {
-            System.out.println("Resignation cancelled.");
-            return;
-        }
-
-        synchronized (gameLock) {
-            if (originalConnection != connectionNumber) {
-                throw new IllegalArgumentException(
-                        "The game connection changed. Resignation cancelled.");
-            }
-        }
-
-        communicator.resign(authToken, gameID);
     }
 
     private void handlePostlogin(String command, String arguments)
@@ -769,7 +345,7 @@ public class ChessClient {
         else if (authToken == null) {
             handlePrelogin(command, arguments);
         }
-        else if (activeGameID != null) {
+        else if (gameplay.isActive()) {
             handleGameplay(command, arguments);
         }
         else {
@@ -779,17 +355,20 @@ public class ChessClient {
 
     private void quit() {
         try {
-            if (activeGameID != null) {
-                leaveGame();
+            if (gameplay.isActive()) {
+                gameplay.leaveGame();
             }
-        } catch (IOException exception) {
+        }
+        catch (IOException exception) {
             System.out.println(
                     "Could not confirm leaving with the server. Closing the client.");
-        } catch (InterruptedException exception) {
+        }
+        catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-        } finally {
+        }
+        finally {
             running = false;
-            closeGameConnection();
+            gameplay.closeGameConnection();
         }
     }
 
@@ -803,7 +382,7 @@ public class ChessClient {
                 """);
         }
 
-        else if (activeGameID != null) {
+        else if (gameplay.isActive()) {
             System.out.println("""
             move <start> <end> [promotion] - Move a piece
               Example: move e2 e4
