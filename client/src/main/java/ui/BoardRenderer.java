@@ -4,7 +4,7 @@ import chess.ChessBoard;
 import chess.ChessGame;
 import chess.ChessPiece;
 import chess.ChessPosition;
-
+import java.util.Set;
 import static ui.EscapeSequences.*;
 
 public class BoardRenderer {
@@ -14,6 +14,15 @@ public class BoardRenderer {
 
     public static void drawBoard(
             ChessBoard board, boolean blackPerspective) {
+
+        drawBoard(board, blackPerspective, null, Set.of());
+    }
+
+    public static void drawBoard(
+            ChessBoard board,
+            boolean blackPerspective,
+            ChessPosition selected,
+            Set<ChessPosition> destinations) {
 
         printBorder(blackPerspective);
 
@@ -37,14 +46,21 @@ public class BoardRenderer {
                     column = columnIndex + 1;
                 }
 
-                if ((row + column) % 2 == 0) {
+                ChessPosition position = new ChessPosition(row, column);
+
+                if (position.equals(selected)) {
+                    System.out.print(SET_BG_COLOR_YELLOW);
+                }
+                else if (destinations.contains(position)) {
+                    System.out.print(SET_BG_COLOR_GREEN);
+                }
+                else if ((row + column) % 2 == 0) {
                     System.out.print(SET_BG_COLOR_BLACK);
                 }
                 else {
                     System.out.print(SET_BG_COLOR_WHITE);
                 }
 
-                ChessPosition position = new ChessPosition(row, column);
                 ChessPiece piece = board.getPiece(position);
                 System.out.print(pieceText(piece));
             }

@@ -21,7 +21,8 @@ import java.util.concurrent.TimeoutException;
 import chess.ChessMove;
 import chess.ChessPiece;
 import chess.ChessPosition;
-
+import java.util.HashSet;
+import java.util.Set;
 
 public class ChessClient {
     private final List<Integer> gameIDs = new ArrayList<>();
@@ -565,6 +566,8 @@ public class ChessClient {
                 redrawBoard();
             }
 
+            case "highlight" -> highlightMoves(arguments);
+
             case "leave" -> {
                 requireArguments(arguments, 0, "leave");
                 leaveGame();
@@ -577,6 +580,50 @@ public class ChessClient {
 
             default -> System.out.println(
                     "Unknown gameplay command. Type help for available commands.");
+        }
+    }
+
+    private void highlightMoves(String arguments) {
+        String[] values = requireArguments(
+                arguments, 1, "highlight <square>");
+
+        ChessPosition selected = parseSquare(values[0]);
+
+        synchronized (gameLock) {
+            if (currentGame == null) {
+                throw new IllegalArgumentException(
+                        "Join or observe a game before highlighting moves.");
+            }
+
+            ChessPiece piece = currentGame.getBoard().getPiece(selected);
+
+            if (piece == null) {
+                throw new IllegalArgumentException(
+                        "There is no piece on that square.");
+            }
+
+            var moves = currentGame.validMoves(selected);
+            Set<ChessPosition> destinations = new HashSet<>();
+
+            if (moves != null) {
+                for (ChessMove move : moves) {
+                    destinations.add(move.getEndPosition());
+                }
+            }
+
+            BoardRenderer.drawBoard(
+                    currentGame.getBoard(),
+                    playerColor == ChessGame.TeamColor.BLACK,
+                    selected,
+                    destinations);
+
+            if (destinations.isEmpty()) {
+                System.out.println("That piece has no legal moves.");
+            }
+            else {
+                System.out.println(
+                        "Yellow: selected piece. Green: legal destinations.");
+            }
         }
     }
 
@@ -762,6 +809,7 @@ public class ChessClient {
               Example: move e2 e4
               Promotion: QUEEN, ROOK, BISHOP, or KNIGHT
             redraw - Draw the current board
+            highlight <square> - Highlight a piece's legal moves
             resign - Resign after confirmation
             leave  - Leave the game and return to the menu
             help   - Show gameplay commands
