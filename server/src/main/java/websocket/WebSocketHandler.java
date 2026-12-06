@@ -185,28 +185,14 @@ public class WebSocketHandler {
 
         ChessMove move = command.getMove();
 
-        if (move == null
-                || !isValidPosition(move.getStartPosition())
-                || !isValidPosition(move.getEndPosition())) {
-            sendError(context, "Please provide valid starting and ending squares.");
-            return;
-        }
-
-        ChessPiece piece = game.getBoard().getPiece(move.getStartPosition());
-
-        if (piece == null) {
-            sendError(context, "There is no piece on that square.");
-            return;
-        }
-
-        if (piece.getTeamColor() != playerColor) {
-            sendError(context, "You can only move your own pieces.");
+        if (!validateMovingPiece(context, game, move, playerColor)) {
             return;
         }
 
         try {
             game.makeMove(move);
-        } catch (InvalidMoveException exception) {
+        }
+        catch (InvalidMoveException exception) {
             sendError(context, "That move is not legal.");
             return;
         }
@@ -235,6 +221,34 @@ public class WebSocketHandler {
                 new NotificationMessage(description + "."),
                 context.sessionId());
         announceGameStatus(updatedGame);
+    }
+
+    private boolean validateMovingPiece(
+            WsMessageContext context,
+            ChessGame game,
+            ChessMove move,
+            ChessGame.TeamColor playerColor) {
+
+        if (move == null
+                || !isValidPosition(move.getStartPosition())
+                || !isValidPosition(move.getEndPosition())) {
+            sendError(context, "Please provide valid starting and ending squares.");
+            return false;
+        }
+
+        ChessPiece piece = game.getBoard().getPiece(move.getStartPosition());
+
+        if (piece == null) {
+            sendError(context, "There is no piece on that square.");
+            return false;
+        }
+
+        if (piece.getTeamColor() != playerColor) {
+            sendError(context, "You can only move your own pieces.");
+            return false;
+        }
+
+        return true;
     }
 
     private void resign(WsMessageContext context, UserGameCommand command)

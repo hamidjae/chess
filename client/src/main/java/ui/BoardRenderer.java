@@ -8,10 +8,6 @@ import java.util.Set;
 import static ui.EscapeSequences.*;
 
 public class BoardRenderer {
-    public static void drawInitialBoard(boolean blackPerspective) {
-        drawBoard(new ChessGame().getBoard(), blackPerspective);
-    }
-
     public static void drawBoard(
             ChessBoard board, boolean blackPerspective) {
 
